@@ -1,0 +1,62 @@
+{
+  "status": "TRAINED_ACTIVE",
+  "model_version": "v2.4.0-prod",
+  "last_trained_at": "2026-11-19T09:35:13.620353+00:00",
+  "training_dataset_size": 2376,
+  "temperature_model": {
+    "name": "RandomForestRegressor (24h Temperature Delta)",
+    "mae": 0.984,
+    "rmse": 1.224,
+    "r2": 0.953,
+    "confidence_pct": 95.3,
+    "feature_importances": {
+      "temperature": 0.9548,
+      "humidity": 0.0203,
+      "pressure": 0.0073,
+      "mq135_raw": 0.0084,
+      "ldr_raw": 0.0093
+    }
+  },
+  "humidity_model": {
+    "name": "RandomForestRegressor (24h Relative Humidity)",
+    "mae": 2.298,
+    "rmse": 3.34,
+    "r2": 0.98,
+    "confidence_pct": 98.0
+  },
+  "pressure_model": {
+    "name": "RandomForestRegressor (24h Barometric Pressure)",
+    "mae": 0.583,
+    "rmse": 0.753,
+    "r2": 0.808,
+    "confidence_pct": 80.8
+  },
+  "rainfall_model": {
+    "name": "RandomForestClassifier (Precipitation Probability P(Rain))",
+    "precision": 0.884,
+    "recall": 0.926,
+    "f1_score": 0.904,
+    "roc_auc": 0.979,
+    "confidence_pct": 97.9,
+    "feature_importances": {
+      "temperature": 0.1142,
+      "humidity": 0.34,
+      "pressure": 0.0364,
+      "wind_speed": 0.0587,
+      "cloud_cover": 0.2895,
+      "precipitation_mm": 0.1612
+    }
+  },
+  "anomaly_detector": {
+    "name": "IsolationForest (Multi-channel Outlier Detection)",
+    "contamination_threshold": 0.025,
+    "anomalies_flagged_in_training": 60,
+    "monitored_channels": [
+      "temperature",
+      "humidity",
+      "pressure",
+      "mq135_raw",
+      "ldr_raw"
+    ]
+  }
+}

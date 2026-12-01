@@ -1,0 +1,659 @@
+/**
+ * ============================================================================
+ * ATMOSAI — PHYSICAL ESP32 ENVIRONMENTAL TELEMETRY FIRMWARE v3.4
+ * ============================================================================
+ * Target Hardware : ESP32 DevKit V1 (ESP32-WROOM-32, 240MHz Dual-Core Xtensa LX6)
+ * Target Backend  : Supabase Cloud Edge Function (ingest-sensor-data)
+ * Configuration   : Complete 3-Sensor Modular Integration (BME280 + MQ-135 + LDR)
+ *
+ * ----------------------------------------------------------------------------
+ * 1. HARDWARE SENSOR MAPPING & ELECTRICAL SPECIFICATIONS:
+ * ----------------------------------------------------------------------------
+ * A. Bosch BME280 (Temperature, Relative Humidity, Atmospheric Pressure):
+ *    - VCC -> ESP32 3V3 (3.3V Regulated Rail only!)
+ *    - GND -> ESP32 GND (Common System Ground)
+ *    - SDA -> ESP32 GPIO 21 (I2C Serial Data)
+ *    - SCL -> ESP32 GPIO 22 (I2C Serial Clock)
+ *    - CSB -> ESP32 3V3 (Tied HIGH to select I2C mode; pulling LOW enters SPI!)
+ *    - SDO -> ESP32 GND (Tied LOW to select primary I2C address 0x76; open/3V3 selects 0x77)
+ *    * UNITS:
+ *      - Temperature: Degrees Celsius (°C)
+ *      - Relative Humidity: Percentage (% RH)
+ *      - Atmospheric Pressure: Hectopascals (hPa = Pa / 100.0)
+ *
+ * B. MQ-135 Hazardous Gas Sensor (Air Quality Chamber):
+ *    - VCC -> 3.3V or 5V (Check module specifications; ensure AO <= 3.3V)
+ *    - GND -> ESP32 GND (Common System Ground)
+ *    - AO  -> ESP32 GPIO 34 (ADC1 Channel 6, input only)
+ *    - DO  -> Unused (GPIO 27 reserved)
+ *
+ * C. LDR Optical Luminosity Photocell:
+ *    - VCC -> ESP32 3V3 (3.3V Regulated Rail)
+ *    - GND -> ESP32 GND
+ *    - AO  -> ESP32 GPIO 35 (ADC1 Channel 7, input only)
+ *    - DO  -> Unused (GPIO 26 reserved)
+ *
+ * D. Status LED:
+ *    - Built-in Blue LED -> ESP32 GPIO 2
+ * ============================================================================
+ */
+
+#include <WiFi.h>
+#include <HTTPClient.h>
+#include <WiFiClientSecure.h>
+#include <Wire.h>
+#include <ArduinoJson.h>
+
+// ---------------------------------------------------------------------------
+// FIRMWARE VERSION & SENSOR ENABLER SWITCHES
+// ---------------------------------------------------------------------------
+#define FIRMWARE_VERSION    "3.4.0"
+#define ENABLE_BME280       true
+
+#if ENABLE_BME280
+#include <Adafruit_Sensor.h>
+#include <Adafruit_BME280.h>
+#endif
+
+// ---------------------------------------------------------------------------
+// 1. WI-FI & SUPABASE CLOUD ENDPOINT CONFIGURATION
+// ---------------------------------------------------------------------------
+// Enter your local 2.4 GHz Wi-Fi credentials:
+const char* WIFI_SSID     = "YOUR_WIFI_SSID";
+const char* WIFI_PASSWORD = "YOUR_WIFI_PASSWORD";
+
+// Supabase Cloud Deployed Edge Function Endpoint
+const char* SUPABASE_INGEST_URL = "https://aslgbqphypttivoiwnez.supabase.co/functions/v1/ingest-sensor-data";
+
+// AtmosAI Rotated Device Token
+// [SECURITY NOTICE]: Insert your newly rotated device secret from Supabase Edge Secrets (ATMOSAI_DEVICE_SECRET)
+const char* DEVICE_TOKEN = "YOUR_ROTATED_DEVICE_SECRET";
+
+// Unique Hardware Identifier registered in public.devices
+const char* DEVICE_IDENTIFIER = "ATMOSAI_ESP32_001";
+
+// ---------------------------------------------------------------------------
+// 2. HARDWARE GPIO PIN DEFINITIONS
+// ---------------------------------------------------------------------------
+#define MQ135_ADC_PIN       34 // MQ-135 Gas Sensor Analog Out (ADC1_CH6, input only)
+#define LDR_ADC_PIN         35 // LDR Optical Sensor Analog Out (ADC1_CH7, input only)
+#define STATUS_LED_PIN       2 // Built-in Blue LED on ESP32 DevKit V1
+
+#if ENABLE_BME280
+#define BME280_SDA_PIN      21 // Bosch BME280 I2C Data
+#define BME280_SCL_PIN      22 // Bosch BME280 I2C Clock
+#define BME280_PRIMARY_ADDR 0x76
+#define BME280_FALLBACK_ADDR 0x77
+#endif
+
+// Telemetry interval: Send packet every 10,000 ms (10 seconds)
+#define TELEMETRY_INTERVAL_MS 10000
+
+// Network & HTTP timeout: 15,000 ms (15 seconds)
+#define HTTP_TIMEOUT_MS       15000
+
+// Number of ADC oversampling reads to eliminate high-frequency ripple
+#define ADC_SAMPLE_COUNT      16
+
+// ---------------------------------------------------------------------------
+// 3. OBJECTS & GLOBAL STATE
+// ---------------------------------------------------------------------------
+#if ENABLE_BME280
+Adafruit_BME280 bme;
+bool bmeInitialized = false;
+uint8_t activeBmeAddr = 0;
+#endif
+
+unsigned long lastTelemetryTime = 0;
+
+// Forward function declarations
+void connectWiFi();
+void checkWiFiConnection();
+void checkEndpointConnection();
+bool initializeBME280();
+bool readBME280(float &outTemp, float &outHumidity, float &outPressure);
+void initializeMQ135();
+int  readMQ135();
+void initializeLDR();
+int  readLDR();
+void sendTelemetry();
+bool transmitTelemetryPacket(const String& jsonPayload);
+void blinkStatusSuccess();
+
+#if ENABLE_BME280
+void recoverI2CBus();
+#endif
+
+// ---------------------------------------------------------------------------
+// 4. SETUP ROUTINE (DIAGNOSTIC BOOT SEQUENCE)
+// ---------------------------------------------------------------------------
+void setup() {
+  Serial.begin(115200);
+  delay(1000);
+
+  Serial.println("\n========================================");
+  Serial.println("ATMOSAI ESP32 INITIALIZING");
+  Serial.println("========================================");
+
+  // Configure Status LED
+  pinMode(STATUS_LED_PIN, OUTPUT);
+  digitalWrite(STATUS_LED_PIN, LOW);
+
+  // Configure ESP32 ADC: 11dB attenuation yields full 0 - 3.3V safe dynamic range
+  // 12-bit resolution provides discrete digital counts from 0 to 4095
+  analogSetAttenuation(ADC_11db);
+  analogReadResolution(12);
+
+  // [1] WiFi connection status
+  Serial.println("\n[1] WiFi connection status:");
+  connectWiFi();
+
+  // [2] Supabase endpoint connection status
+  Serial.println("\n[2] Supabase endpoint connection status:");
+  checkEndpointConnection();
+
+  // [3] & [4] BME280 I2C scan & BME280 initialization result
+  Serial.println("\n[3] BME280 I2C scan:");
+  Serial.println("[4] BME280 initialization result:");
+  initializeBME280();
+
+  // [5] MQ-135 ADC reading
+  Serial.println("\n[5] MQ-135 ADC reading:");
+  initializeMQ135();
+  int initMq = readMQ135();
+  if (initMq >= 0) {
+    Serial.printf("    MQ-135 Initial ADC Reading: %d\n", initMq);
+  } else {
+    Serial.println("    MQ-135 Initial Reading: UNAVAILABLE");
+  }
+
+  // [6] LDR ADC reading
+  Serial.println("\n[6] LDR ADC reading:");
+  initializeLDR();
+  int initLdr = readLDR();
+  if (initLdr >= 0) {
+    Serial.printf("    LDR Initial ADC Reading: %d\n", initLdr);
+  } else {
+    Serial.println("    LDR Initial Reading: UNAVAILABLE");
+  }
+
+  Serial.println("\n========================================");
+  Serial.println("ATMOSAI ESP32 INITIALIZATION COMPLETE");
+  Serial.println("========================================\n");
+}
+
+// ---------------------------------------------------------------------------
+// 5. WI-FI & ENDPOINT CONNECTION HANDLERS
+// ---------------------------------------------------------------------------
+void connectWiFi() {
+  Serial.println("    Connecting to local Wi-Fi...");
+
+  WiFi.mode(WIFI_STA);
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+
+  int attempts = 0;
+  while (WiFi.status() != WL_CONNECTED && attempts < 40) {
+    delay(300);
+    digitalWrite(STATUS_LED_PIN, !digitalRead(STATUS_LED_PIN)); // Flash LED during pairing
+    attempts++;
+  }
+
+  if (WiFi.status() == WL_CONNECTED) {
+    digitalWrite(STATUS_LED_PIN, HIGH); // Solid ON when connected
+    Serial.println("    WiFi STATUS: CONNECTED");
+    Serial.print("    IP Address: ");
+    Serial.println(WiFi.localIP());
+    Serial.print("    RSSI Signal: ");
+    Serial.print(WiFi.RSSI());
+    Serial.println(" dBm");
+  } else {
+    digitalWrite(STATUS_LED_PIN, LOW);
+    Serial.println("    WiFi STATUS: FAILED / DISCONNECTED (Will retry in background)");
+  }
+}
+
+void checkWiFiConnection() {
+  if (WiFi.status() == WL_CONNECTED) return;
+
+  digitalWrite(STATUS_LED_PIN, LOW);
+  WiFi.disconnect();
+  WiFi.mode(WIFI_STA);
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+
+  unsigned long startAttempt = millis();
+  while (WiFi.status() != WL_CONNECTED && (millis() - startAttempt < 8000)) {
+    delay(300);
+    digitalWrite(STATUS_LED_PIN, !digitalRead(STATUS_LED_PIN));
+  }
+
+  if (WiFi.status() == WL_CONNECTED) {
+    digitalWrite(STATUS_LED_PIN, HIGH);
+    Serial.println("[AtmosAI] Wi-Fi Reconnected");
+  }
+}
+
+void checkEndpointConnection() {
+  if (WiFi.status() != WL_CONNECTED) {
+    Serial.println("    Supabase Endpoint: Offline (Wi-Fi not connected)");
+    return;
+  }
+
+  WiFiClientSecure client;
+  client.setInsecure();
+  client.setTimeout(6000);
+
+  HTTPClient http;
+  http.setTimeout(6000);
+  if (http.begin(client, SUPABASE_INGEST_URL)) {
+    int httpCode = http.sendRequest("OPTIONS");
+    if (httpCode > 0) {
+      Serial.printf("    Supabase Endpoint: REACHABLE (HTTP %d)\n", httpCode);
+    } else {
+      Serial.printf("    Supabase Endpoint: Reachability check returned code %d\n", httpCode);
+    }
+    http.end();
+  } else {
+    Serial.println("    Supabase Endpoint: Unable to initiate HTTPS connection");
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 6. I2C BUS RECOVERY & BME280 IMPLEMENTATION
+// ---------------------------------------------------------------------------
+#if ENABLE_BME280
+
+/**
+ * Standard 9-clock I2C bus recovery.
+ * Detaches hardware I2C peripheral first, pulses SCL 9 times to un-stick any slave,
+ * then generates a clean STOP condition.
+ */
+void recoverI2CBus() {
+  pinMode(BME280_SDA_PIN, INPUT_PULLUP);
+  pinMode(BME280_SCL_PIN, OUTPUT);
+
+  // Send 9 clock pulses on SCL
+  for (int i = 0; i < 9; i++) {
+    digitalWrite(BME280_SCL_PIN, LOW);
+    delayMicroseconds(5);
+    digitalWrite(BME280_SCL_PIN, HIGH);
+    delayMicroseconds(5);
+  }
+
+  // Issue STOP condition (SDA low to high while SCL is high)
+  pinMode(BME280_SDA_PIN, OUTPUT);
+  digitalWrite(BME280_SDA_PIN, LOW);
+  delayMicroseconds(5);
+  digitalWrite(BME280_SCL_PIN, HIGH);
+  delayMicroseconds(5);
+  digitalWrite(BME280_SDA_PIN, HIGH);
+  delayMicroseconds(5);
+
+  // Restore input with pullup
+  pinMode(BME280_SDA_PIN, INPUT_PULLUP);
+  pinMode(BME280_SCL_PIN, INPUT_PULLUP);
+}
+
+bool initializeBME280() {
+  // 1. Detach hardware TwoWire peripheral cleanly before bus recovery
+  Wire.end();
+  delay(10);
+  recoverI2CBus();
+
+  // 2. Initialize Hardware I2C on ESP32 (SDA: GPIO 21, SCL: GPIO 22) with 100 kHz standard clock
+  Wire.begin(BME280_SDA_PIN, BME280_SCL_PIN, 100000U);
+  Wire.setTimeOut(50);
+  delay(50); // Power rail stabilization delay
+
+  // 3. Probing I2C addresses
+  Serial.println("    Checking I2C address 0x76...");
+  Wire.beginTransmission(BME280_PRIMARY_ADDR);
+  uint8_t err76 = Wire.endTransmission();
+
+  Serial.println("    Checking I2C address 0x77...");
+  Wire.beginTransmission(BME280_FALLBACK_ADDR);
+  uint8_t err77 = Wire.endTransmission();
+
+  uint8_t targetAddr = 0;
+  if (err76 == 0) {
+    targetAddr = BME280_PRIMARY_ADDR;
+    Serial.println("    -> Address 0x76 ACK received");
+  } else if (err77 == 0) {
+    targetAddr = BME280_FALLBACK_ADDR;
+    Serial.println("    -> Address 0x77 ACK received");
+  } else {
+    Serial.println("    -> No ACK at 0x76 or 0x77");
+  }
+
+  // 4. If an address ACKed, query register 0xD0 (Chip ID) for diagnostic verification
+  if (targetAddr != 0) {
+    Wire.beginTransmission(targetAddr);
+    Wire.write(0xD0);
+    if (Wire.endTransmission() == 0) {
+      Wire.requestFrom((int)targetAddr, 1);
+      if (Wire.available()) {
+        uint8_t chipId = Wire.read();
+        Serial.printf("    Chip ID at 0x%02X: 0x%02X\n", targetAddr, chipId);
+        if (chipId == 0x60) {
+          Serial.println("    Verified Bosch BME280 Sensor (Temp + Humidity + Pressure)");
+        } else if (chipId == 0x58) {
+          Serial.println("    WARNING: Detected Bosch BMP280 (No Humidity Support)");
+        }
+      }
+    }
+  }
+
+  // 5. Attempt Adafruit BME280 library initialization
+  bool initialized = false;
+  uint8_t activeAddr = 0;
+
+  uint8_t probeOrder[2];
+  if (targetAddr == BME280_FALLBACK_ADDR) {
+    probeOrder[0] = BME280_FALLBACK_ADDR;
+    probeOrder[1] = BME280_PRIMARY_ADDR;
+  } else {
+    probeOrder[0] = BME280_PRIMARY_ADDR;
+    probeOrder[1] = BME280_FALLBACK_ADDR;
+  }
+
+  for (int i = 0; i < 2; i++) {
+    uint8_t addr = probeOrder[i];
+    if (bme.begin(addr, &Wire)) {
+      activeAddr = addr;
+      initialized = true;
+      break;
+    }
+  }
+
+  if (initialized) {
+    activeBmeAddr = activeAddr;
+    bmeInitialized = true;
+
+    // Configure standard continuous sampling parameters
+    bme.setSampling(Adafruit_BME280::MODE_NORMAL,
+                    Adafruit_BME280::SAMPLING_X2,  // temperature (0.01°C resolution)
+                    Adafruit_BME280::SAMPLING_X16, // pressure (0.16 Pa resolution)
+                    Adafruit_BME280::SAMPLING_X1,  // humidity (0.008% resolution)
+                    Adafruit_BME280::FILTER_X16,   // IIR filter eliminates draft spikes
+                    Adafruit_BME280::STANDBY_MS_500);
+
+    float t = bme.readTemperature();
+    float h = bme.readHumidity();
+    float p = bme.readPressure() / 100.0F;
+
+    Serial.println("    BME280 STATUS: CONNECTED");
+    Serial.printf("    Temperature: %.2f °C\n", t);
+    Serial.printf("    Humidity: %.2f %%\n", h);
+    Serial.printf("    Pressure: %.2f hPa\n", p);
+    return true;
+  } else {
+    bmeInitialized = false;
+    Serial.println("    BME280 STATUS: NOT DETECTED (Check wiring and I2C connection)");
+    if (err76 != 0 && err77 != 0) {
+      Serial.printf("    [I2C Diagnosis]: Address 0x76 returned code %d, Address 0x77 returned code %d\n", err76, err77);
+      if (err76 == 2 && err77 == 2) {
+        Serial.println("    -> NACK: No device responded. Check CSB pin (must be tied to 3.3V) and power rails.");
+      } else if (err76 == 4 || err77 == 4) {
+        Serial.println("    -> BUS ERROR: I2C bus locked up. Check pullup resistors or short circuit on SDA/SCL.");
+      }
+    } else {
+      Serial.printf("    [I2C Diagnosis]: I2C bus acknowledged at 0x%02X, but Adafruit BME280 begin() failed.\n", targetAddr);
+      Serial.println("    -> Note: If sensor is BMP280 (Chip ID 0x58), BME280 library will reject it.");
+    }
+    Serial.println("    [Required Wiring]:");
+    Serial.println("      VCC -> ESP32 3V3 (3.3V only; do NOT connect to 5V)");
+    Serial.println("      GND -> ESP32 GND");
+    Serial.println("      SDA -> ESP32 GPIO 21");
+    Serial.println("      SCL -> ESP32 GPIO 22");
+    Serial.println("      CSB -> ESP32 3V3 (Must be pulled HIGH for I2C mode! If grounded or floating, enters SPI)");
+    Serial.println("      SDO -> ESP32 GND (For 0x76) or 3V3 (For 0x77)");
+    return false;
+  }
+}
+
+bool readBME280(float &outTemp, float &outHumidity, float &outPressure) {
+  if (!bmeInitialized) {
+    // Attempt auto-recovery
+    if (!initializeBME280()) {
+      outTemp = NAN;
+      outHumidity = NAN;
+      outPressure = NAN;
+      return false;
+    }
+  }
+
+  outTemp = bme.readTemperature();
+  outHumidity = bme.readHumidity();
+  outPressure = bme.readPressure() / 100.0F; // Pa to hPa
+
+  // Bounds validation to detect bus disconnects or glitches
+  if (isnan(outTemp) || isnan(outHumidity) || isnan(outPressure) ||
+      outTemp < -40.0 || outTemp > 85.0 ||
+      outHumidity < 0.0 || outHumidity > 100.0 ||
+      outPressure < 300.0 || outPressure > 1150.0) {
+    Serial.println("[BME280] Read error: Out of physical bounds / bus hang detected");
+    bmeInitialized = false;
+    outTemp = NAN;
+    outHumidity = NAN;
+    outPressure = NAN;
+    return false;
+  }
+
+  return true;
+}
+
+#else
+
+bool initializeBME280() {
+  Serial.println("    BME280 STATUS: DISABLED");
+  return false;
+}
+
+bool readBME280(float &outTemp, float &outHumidity, float &outPressure) {
+  outTemp = NAN;
+  outHumidity = NAN;
+  outPressure = NAN;
+  return false;
+}
+
+#endif
+
+// ---------------------------------------------------------------------------
+// 7. MQ-135 SENSOR IMPLEMENTATION
+// ---------------------------------------------------------------------------
+void initializeMQ135() {
+  pinMode(MQ135_ADC_PIN, INPUT);
+}
+
+int readMQ135() {
+  long sum = 0;
+  for (int i = 0; i < ADC_SAMPLE_COUNT; i++) {
+    int val = analogRead(MQ135_ADC_PIN);
+    sum += val;
+    delay(3);
+  }
+  int avg = (int)(sum / ADC_SAMPLE_COUNT);
+  return constrain(avg, 0, 4095);
+}
+
+// ---------------------------------------------------------------------------
+// 8. LDR OPTICAL SENSOR IMPLEMENTATION
+// ---------------------------------------------------------------------------
+void initializeLDR() {
+  pinMode(LDR_ADC_PIN, INPUT);
+}
+
+int readLDR() {
+  long sum = 0;
+  for (int i = 0; i < ADC_SAMPLE_COUNT; i++) {
+    int val = analogRead(LDR_ADC_PIN);
+    sum += val;
+    delay(3);
+  }
+  int avg = (int)(sum / ADC_SAMPLE_COUNT);
+  return constrain(avg, 0, 4095);
+}
+
+// ---------------------------------------------------------------------------
+// 9. TELEMETRY PACKET COMPILATION & DISPATCH
+// ---------------------------------------------------------------------------
+void sendTelemetry() {
+  if (WiFi.status() != WL_CONNECTED) {
+    checkWiFiConnection();
+    if (WiFi.status() != WL_CONNECTED) {
+      Serial.println("[Telemetry] Dispatch skipped — Wi-Fi offline");
+      return;
+    }
+  }
+
+  Serial.println("\n========================================");
+  Serial.println("[AtmosAI] SENSOR TELEMETRY CYCLE");
+  Serial.println("========================================");
+
+  // 1. Read BME280 Independently
+  float temp = NAN, hum = NAN, press = NAN;
+  bool bmeSuccess = readBME280(temp, hum, press);
+
+  if (bmeSuccess) {
+    Serial.println("BME280 STATUS: CONNECTED");
+    Serial.printf("  Temperature: %.2f °C\n", temp);
+    Serial.printf("  Humidity: %.2f %%\n", hum);
+    Serial.printf("  Pressure: %.2f hPa\n", press);
+  } else {
+    Serial.println("BME280 STATUS: UNAVAILABLE / DISCONNECTED");
+    Serial.println("  Temperature: N/A");
+    Serial.println("  Humidity: N/A");
+    Serial.println("  Pressure: N/A");
+  }
+
+  // 2. Read MQ-135 Independently
+  int mqVal = readMQ135();
+  if (mqVal >= 0) {
+    Serial.printf("MQ-135 STATUS: CONNECTED (Raw ADC: %d)\n", mqVal);
+  } else {
+    Serial.println("MQ-135 STATUS: UNAVAILABLE");
+  }
+
+  // 3. Read LDR Independently
+  int ldrVal = readLDR();
+  if (ldrVal >= 0) {
+    Serial.printf("LDR STATUS: CONNECTED (Raw ADC: %d)\n", ldrVal);
+  } else {
+    Serial.println("LDR STATUS: UNAVAILABLE");
+  }
+
+  // 4. Construct Standardized JSON Telemetry Payload
+#if ARDUINOJSON_VERSION_MAJOR >= 7
+  JsonDocument doc;
+#else
+  StaticJsonDocument<384> doc;
+#endif
+
+  doc["device_id"]         = DEVICE_IDENTIFIER;
+  doc["device_identifier"] = DEVICE_IDENTIFIER;
+  doc["firmware_version"]  = FIRMWARE_VERSION;
+  doc["is_simulated"]      = false;
+
+  if (bmeSuccess && !isnan(temp)) {
+    doc["temperature"] = round(temp * 100.0) / 100.0;
+    doc["humidity"]    = round(hum * 100.0) / 100.0;
+    doc["pressure"]    = round(press * 100.0) / 100.0;
+  } else {
+    doc["temperature"] = nullptr;
+    doc["humidity"]    = nullptr;
+    doc["pressure"]    = nullptr;
+  }
+
+  if (mqVal >= 0) {
+    doc["mq135_raw"] = mqVal;
+  } else {
+    doc["mq135_raw"] = nullptr;
+  }
+
+  if (ldrVal >= 0) {
+    doc["ldr_raw"] = ldrVal;
+  } else {
+    doc["ldr_raw"] = nullptr;
+  }
+
+  String jsonPayload;
+  serializeJson(doc, jsonPayload);
+
+  Serial.println("\n[AtmosAI] Payload: " + jsonPayload);
+  Serial.println("[AtmosAI] Uploading to Supabase Edge Function...");
+  transmitTelemetryPacket(jsonPayload);
+}
+
+// ---------------------------------------------------------------------------
+// 10. HTTPS POST DISPATCH WITH RETRY
+// ---------------------------------------------------------------------------
+bool transmitTelemetryPacket(const String& jsonPayload) {
+  const int MAX_RETRIES = 2;
+
+  for (int attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+    WiFiClientSecure client;
+    client.setInsecure(); // Standard TLS 1.2/1.3 without RTC clock dependency
+    client.setTimeout(HTTP_TIMEOUT_MS);
+
+    HTTPClient http;
+    http.setTimeout(HTTP_TIMEOUT_MS);
+
+    if (http.begin(client, SUPABASE_INGEST_URL)) {
+      http.addHeader("Content-Type", "application/json");
+      http.addHeader("x-device-token", DEVICE_TOKEN);
+
+      digitalWrite(STATUS_LED_PIN, LOW);
+      int httpResponseCode = http.POST(jsonPayload);
+      digitalWrite(STATUS_LED_PIN, HIGH);
+
+      Serial.print("[AtmosAI] HTTP Response Code: ");
+      Serial.println(httpResponseCode);
+
+      if (httpResponseCode >= 200 && httpResponseCode < 300) {
+        Serial.println("[AtmosAI] Telemetry Successfully Uploaded");
+        http.end();
+        blinkStatusSuccess();
+        return true;
+      } else {
+        if (httpResponseCode > 0) {
+          String resp = http.getString();
+          Serial.print("[AtmosAI] Server Response: ");
+          Serial.println(resp);
+        }
+      }
+      http.end();
+    }
+
+    if (attempt < MAX_RETRIES) {
+      delay(1200);
+    }
+  }
+
+  Serial.println("[AtmosAI] Telemetry Upload Failed");
+  return false;
+}
+
+// ---------------------------------------------------------------------------
+// 11. DIAGNOSTIC LED SUCCESS BLINK
+// ---------------------------------------------------------------------------
+void blinkStatusSuccess() {
+  digitalWrite(STATUS_LED_PIN, LOW);
+  delay(60);
+  digitalWrite(STATUS_LED_PIN, HIGH);
+  delay(60);
+  digitalWrite(STATUS_LED_PIN, LOW);
+  delay(60);
+  digitalWrite(STATUS_LED_PIN, HIGH);
+}
+
+// ---------------------------------------------------------------------------
+// 12. MAIN EXECUTION LOOP
+// ---------------------------------------------------------------------------
+void loop() {
+  checkWiFiConnection();
+
+  unsigned long currentMillis = millis();
+  if (currentMillis - lastTelemetryTime >= TELEMETRY_INTERVAL_MS) {
+    lastTelemetryTime = currentMillis;
+    sendTelemetry();
+  }
+}

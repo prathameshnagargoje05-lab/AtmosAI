@@ -1,0 +1,347 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --bg-primary: #EEF3FA;
+    --text-primary: #101828;
+    --text-secondary: #64748B;
+    --text-muted: #94A3B8;
+    --glass-bg: #FFFFFF;
+    --glass-border: #E2E8F0;
+    --glass-shadow: 0 4px 20px -2px rgba(16, 24, 40, 0.06), 0 2px 6px -1px rgba(16, 24, 40, 0.04);
+  }
+
+  .dark {
+    --bg-primary: #060913;
+    --text-primary: #f8fafc;
+    --text-secondary: #94a3b8;
+    --text-muted: #64748b;
+    --glass-bg: rgba(13, 21, 38, 0.68);
+    --glass-border: rgba(255, 255, 255, 0.08);
+    --glass-shadow: 0 12px 40px 0 rgba(0, 0, 0, 0.45);
+  }
+
+  body {
+    @apply m-0 p-0 font-sans antialiased selection:bg-blue-600 selection:text-white;
+    background-color: var(--bg-primary);
+    color: var(--text-primary);
+    overflow-x: hidden;
+  }
+}
+
+/* ─────────────────────────────────────────────────────────────
+   Premium Cards & Glassmorphism Design System
+   Light Mode: Crisp, solid white cards with subtle blue-grey shadows
+   Dark Mode: Deep navy Apple-style glassmorphism (100% UNTOUCHED)
+   ───────────────────────────────────────────────────────────── */
+.glass-card {
+  transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Light Mode Card - Solid White, No Excessive Glass Blur */
+html:not(.dark) .glass-card,
+.light .glass-card {
+  background-color: #FFFFFF !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: 1px solid #E2E8F0 !important;
+  box-shadow: 0 4px 20px -2px rgba(16, 24, 40, 0.06), 0 2px 6px -1px rgba(16, 24, 40, 0.04) !important;
+}
+
+html:not(.dark) .glass-card:hover,
+.light .glass-card:hover {
+  border-color: #CBD5E1 !important;
+  box-shadow: 0 12px 28px -4px rgba(16, 24, 40, 0.09), 0 4px 10px -2px rgba(16, 24, 40, 0.05) !important;
+  transform: translateY(-2px);
+}
+
+/* Dark Mode Card - 100% PRESERVED */
+.dark .glass-card {
+  background: linear-gradient(135deg, rgba(15, 23, 42, 0.75) 0%, rgba(10, 16, 31, 0.65) 100%) !important;
+  backdrop-filter: blur(20px) !important;
+  -webkit-backdrop-filter: blur(20px) !important;
+  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+  box-shadow: 0 16px 36px -8px rgba(0, 0, 0, 0.5), inset 0 1px 1px 0 rgba(255, 255, 255, 0.06) !important;
+}
+
+.dark .glass-card:hover {
+  border-color: rgba(56, 189, 248, 0.25) !important;
+  transform: translateY(-2px);
+}
+
+/* ─────────────────────────────────────────────────────────────
+   Monumental Weather Hero Card
+   Light Mode: Visually attractive weather card with subtle blue gradient
+   Dark Mode: Deep atmospheric navy glassmorphic hero (100% UNTOUCHED)
+   ───────────────────────────────────────────────────────────── */
+html:not(.dark) .glass-hero,
+.light .glass-hero {
+  background: linear-gradient(135deg, #FFFFFF 0%, #F0F7FF 55%, #E0F2FE 100%) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: 1px solid #BAE6FD !important;
+  box-shadow: 0 16px 36px -8px rgba(37, 99, 235, 0.08), 0 4px 12px -2px rgba(16, 24, 40, 0.04) !important;
+}
+
+.dark .glass-hero {
+  background: linear-gradient(145deg, rgba(14, 25, 48, 0.82) 0%, rgba(7, 13, 26, 0.75) 100%) !important;
+  backdrop-filter: blur(24px) !important;
+  -webkit-backdrop-filter: blur(24px) !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  box-shadow: 0 20px 50px -10px rgba(0, 0, 0, 0.5), inset 0 1px 2px 0 rgba(255, 255, 255, 0.1) !important;
+}
+
+/* ─────────────────────────────────────────────────────────────
+   Recharts Chart Theming for Light & Dark Modes
+   ───────────────────────────────────────────────────────────── */
+html:not(.dark) .recharts-cartesian-grid line {
+  stroke: #E2E8F0 !important;
+  stroke-opacity: 1 !important;
+}
+
+html:not(.dark) .recharts-text,
+html:not(.dark) .recharts-axis-tick text {
+  fill: #64748B !important;
+  font-weight: 500 !important;
+}
+
+html:not(.dark) .recharts-default-tooltip {
+  background-color: #FFFFFF !important;
+  border: 1px solid #E2E8F0 !important;
+  border-radius: 16px !important;
+  box-shadow: 0 12px 28px -4px rgba(16, 24, 40, 0.12), 0 4px 8px -2px rgba(16, 24, 40, 0.05) !important;
+  color: #101828 !important;
+  padding: 10px 14px !important;
+}
+
+html:not(.dark) .recharts-tooltip-item {
+  color: #101828 !important;
+  font-weight: 600 !important;
+}
+
+html:not(.dark) .recharts-tooltip-label {
+  color: #64748B !important;
+  font-weight: 700 !important;
+  margin-bottom: 4px !important;
+}
+
+html:not(.dark) .recharts-legend-item-text {
+  color: #334155 !important;
+  font-weight: 600 !important;
+}
+
+/* ─────────────────────────────────────────────────────────────
+   Light Mode Chip & Text Contrast Adaptations
+   ───────────────────────────────────────────────────────────── */
+html:not(.dark) .glass-hero .bg-white\/5,
+html:not(.dark) .glass-hero .bg-white\/10 {
+  background-color: rgba(255, 255, 255, 0.85) !important;
+  border-color: #BAE6FD !important;
+  box-shadow: 0 2px 6px -1px rgba(2, 132, 199, 0.08) !important;
+}
+
+html:not(.dark) .glass-hero .bg-white\/5 .text-white,
+html:not(.dark) .glass-hero .bg-white\/10 .text-white {
+  color: #101828 !important;
+}
+
+/* High-tech Radar Grid Pattern */
+.radar-grid {
+  background-image: 
+    radial-gradient(rgba(56, 189, 248, 0.15) 1px, transparent 1px),
+    linear-gradient(to right, rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+  background-size: 32px 32px, 64px 64px, 64px 64px;
+}
+
+/* Pulsing radar rings */
+@keyframes radar-sweep {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+.animate-radar-sweep {
+  animation: radar-sweep 8s linear infinite;
+}
+
+/* Subtle Shimmer Animation */
+@keyframes shimmer {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(200%); }
+}
+
+.animate-shimmer {
+  animation: shimmer 2.5s infinite;
+}
+
+/* Custom Sleek Scrollbars */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.25);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(56, 189, 248, 0.5);
+}
+
+/* Glow Utilities */
+.glow-cyan {
+  box-shadow: 0 0 20px -3px rgba(56, 189, 248, 0.4);
+}
+
+.glow-emerald {
+  box-shadow: 0 0 20px -3px rgba(16, 185, 129, 0.4);
+}
+
+.glow-purple {
+  box-shadow: 0 0 20px -3px rgba(168, 85, 247, 0.4);
+}
+
+.glow-amber {
+  box-shadow: 0 0 20px -3px rgba(245, 158, 11, 0.4);
+}
+
+/* Leaflet Custom Styles */
+.dark .leaflet-container {
+  background-color: #060913 !important;
+}
+
+html:not(.dark) .leaflet-container,
+.light .leaflet-container {
+  background-color: #EEF3FA !important;
+}
+
+.leaflet-container {
+  font-family: inherit !important;
+}
+
+.dark .leaflet-popup-content-wrapper {
+  background: rgba(10, 16, 31, 0.95) !important;
+  backdrop-filter: blur(16px) !important;
+  border: 1px solid rgba(56, 189, 248, 0.3) !important;
+  border-radius: 18px !important;
+  box-shadow: 0 16px 36px -8px rgba(0, 0, 0, 0.6) !important;
+  color: #fff !important;
+  padding: 0 !important;
+}
+
+html:not(.dark) .leaflet-popup-content-wrapper,
+.light .leaflet-popup-content-wrapper {
+  background: #FFFFFF !important;
+  backdrop-filter: none !important;
+  border: 1px solid #CBD5E1 !important;
+  border-radius: 18px !important;
+  box-shadow: 0 16px 36px -8px rgba(16, 24, 40, 0.15) !important;
+  color: #101828 !important;
+  padding: 0 !important;
+}
+
+.leaflet-popup-content {
+  margin: 0 !important;
+  line-height: inherit !important;
+}
+
+.dark .leaflet-popup-tip {
+  background: rgba(10, 16, 31, 0.95) !important;
+  border: 1px solid rgba(56, 189, 248, 0.3) !important;
+}
+
+html:not(.dark) .leaflet-popup-tip,
+.light .leaflet-popup-tip {
+  background: #FFFFFF !important;
+  border: 1px solid #CBD5E1 !important;
+}
+
+.dark .leaflet-control-zoom {
+  border: 1px solid rgba(255, 255, 255, 0.1) !important;
+  border-radius: 12px !important;
+  overflow: hidden !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4) !important;
+}
+
+html:not(.dark) .leaflet-control-zoom,
+.light .leaflet-control-zoom {
+  border: 1px solid #CBD5E1 !important;
+  border-radius: 12px !important;
+  overflow: hidden !important;
+  box-shadow: 0 4px 14px rgba(16, 24, 40, 0.08) !important;
+}
+
+.dark .leaflet-control-zoom a {
+  background: rgba(15, 23, 42, 0.9) !important;
+  color: #38BDF8 !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1) !important;
+  transition: all 0.2s ease !important;
+}
+
+html:not(.dark) .leaflet-control-zoom a,
+.light .leaflet-control-zoom a {
+  background: #FFFFFF !important;
+  color: #2563EB !important;
+  border-bottom: 1px solid #E2E8F0 !important;
+  transition: all 0.2s ease !important;
+}
+
+.dark .leaflet-control-zoom a:hover {
+  background: rgba(56, 189, 248, 0.2) !important;
+  color: #fff !important;
+}
+
+html:not(.dark) .leaflet-control-zoom a:hover,
+.light .leaflet-control-zoom a:hover {
+  background: #EFF6FF !important;
+  color: #1D4ED8 !important;
+}
+
+/* OpenStreetMap Tile Filter Modes (Zero CARTO Watermarks!) */
+.osm-tiles-dark {
+  filter: brightness(0.68) invert(1) contrast(2.8) hue-rotate(200deg) saturate(0.35) !important;
+}
+
+.osm-tiles-standard {
+  filter: contrast(1.05) saturate(1.1) !important;
+}
+
+.osm-tiles-satellite {
+  filter: contrast(1.1) saturate(1.15) !important;
+}
+
+.dark .atmos-map-tooltip {
+  background: rgba(10, 16, 31, 0.95) !important;
+  backdrop-filter: blur(14px) !important;
+  border: 1px solid rgba(56, 189, 248, 0.4) !important;
+  border-radius: 12px !important;
+  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.7) !important;
+  color: #fff !important;
+  padding: 6px 12px !important;
+}
+
+html:not(.dark) .atmos-map-tooltip,
+.light .atmos-map-tooltip {
+  background: #FFFFFF !important;
+  backdrop-filter: none !important;
+  border: 1px solid #CBD5E1 !important;
+  border-radius: 12px !important;
+  box-shadow: 0 8px 20px rgba(16, 24, 40, 0.12) !important;
+  color: #101828 !important;
+  padding: 6px 12px !important;
+}
+
+.atmos-station-marker {
+  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1) !important;
+}
+
+.atmos-station-marker:hover {
+  z-index: 1000 !important;
+}
